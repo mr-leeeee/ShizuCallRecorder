@@ -15,7 +15,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -34,11 +38,22 @@ import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.onboarding.OnboardingStatus
 import com.kitsumed.shizucallrecorder.ui.screens.DisclaimerScreen
 import com.kitsumed.shizucallrecorder.ui.screens.PermissionsScreen
+import com.kitsumed.shizucallrecorder.ui.screens.RecordingsListScreen
 import com.kitsumed.shizucallrecorder.ui.screens.SettingsScreen
 import com.kitsumed.shizucallrecorder.ui.screens.SponsorScreen
 import com.kitsumed.shizucallrecorder.ui.theme.ShizuCallRecorderTheme
 import com.kitsumed.shizucallrecorder.ui.viewmodels.AppNavigationViewModel
 import com.kitsumed.shizucallrecorder.ui.viewmodels.SettingsViewModel
+import androidx.compose.material3.Text
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 
 /**
  * Top-level router composable called from [MainActivity].
@@ -112,13 +127,15 @@ fun AppNavigationScreen() {
     }
     val dynamicColor = preferences.isDynamicColorEnabled()
 
+    // State for selected tab in MainTabs
+    var selectedTab by remember { mutableStateOf(MainTab.Settings) }
+
     // -------- Show the right screen
     ShizuCallRecorderTheme(darkTheme = darkTheme, dynamicColor = dynamicColor) {
         AnimatedContent(
             targetState = screenState,
             transitionSpec = {
                 val movingForward = targetState.ordinal > initialState.ordinal
-                // Slide in from the right when moving forward (1), slide out to the left when moving forward (-1).
                 val slideDirection = if (movingForward) 1 else -1
 
                 val enterSpec = slideInHorizontally(tween(350)) { width -> width * slideDirection } + fadeIn(tween(350))
@@ -141,27 +158,81 @@ fun AppNavigationScreen() {
                     onPermissionGranted = { appNavViewModel.refresh() }
                 )
 
-                AppScreen.Settings -> {
-                    val lastReminderTime = preferences.getLastForcedReminderSupportProjectTimeInApp()
-                    val currentTime = System.currentTimeMillis()
+                AppScreen.MainTabs -> {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // Tab content first, with room reserved for the bar so it isn't covered.
+                        Box(modifier = Modifier.fillMaxSize().padding(bottom = 72.dp)) {
+                            when (selectedTab) {
+                                MainTab.Settings -> {
+                                    val lastReminderTime = preferences.getLastForcedReminderSupportProjectTimeInApp()
+                                    val currentTime = System.currentTimeMillis()
 
-                    var showSponsorScreen by remember {
-                        // Check if it's been more than a year since the last reminder. 31536000000 ms = 1 year.
-                        mutableStateOf(currentTime - lastReminderTime > 31536000000L)
-                    }
+                                    var showSponsorScreen by remember {
+                                        mutableStateOf(currentTime - lastReminderTime > 31536000000L)
+                                    }
 
-                    if (showSponsorScreen) {
-                        SponsorScreen(onDismiss = {
-                            preferences.setLastForcedReminderSupportProjectTimeInApp(currentTime)
-                            // We also update the notification time since it work by opening the app and then having this logic
-                            // show the sponsor screen. Showing it again after they have already seen it would be annoying.
-                            preferences.setLastForcedReminderSupportProjectTimeNotification(currentTime)
-                            showSponsorScreen = false // Trigger recompose
-                        })
-                    } else {
-                        SettingsScreen(
-                            viewModel = settingsViewModel
-                        )
+                                    if (showSponsorScreen) {
+                                        SponsorScreen(onDismiss = {
+                                            preferences.setLastForcedReminderSupportProjectTimeInApp(currentTime)
+                                            preferences.setLastForcedReminderSupportProjectTimeNotification(currentTime)
+                                            showSponsorScreen = false
+                                        })
+                                    } else {
+                                        SettingsScreen(
+                                            viewModel = settingsViewModel
+                                        )
+                                    }
+                                }
+
+                                MainTab.Recordings -> RecordingsListScreen()
+                            }
+                        }
+
+                        // Bar drawn last so it stays visible above the tab content.
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surfaceContainer),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            listOf(MainTab.Settings, MainTab.Recordings).forEach { tab ->
+                                val isSelected = selectedTab == tab
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(vertical = 12.dp)
+                                        .clickable { selectedTab = tab }
+                                        .background(
+                                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                                            shape = RoundedCornerShape(16.dp)
+                                        )
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = when (tab) {
+                                                MainTab.Settings -> Icons.Filled.Settings
+                                                MainTab.Recordings -> Icons.Filled.Mic
+                                            },
+                                            contentDescription = null,
+                                            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = when (tab) {
+                                                MainTab.Settings -> stringResource(R.string.settings_tab_title)
+                                                MainTab.Recordings -> stringResource(R.string.recordings_tab_title)
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -171,7 +242,7 @@ fun AppNavigationScreen() {
 
 // -------- Private helpers
 
-/** The three top-level screens. [AppNavigationScreen] shows one of these at a time. */
+/** The top-level screens. [AppNavigationScreen] shows one of these at a time. */
 private enum class AppScreen {
     /** The user has not yet accepted the legal disclaimer. */
     Disclaimer,
@@ -179,17 +250,23 @@ private enum class AppScreen {
     /** One or more required permissions are still missing. */
     Permissions,
 
-    /** Everything is set up. Show the settings. */
-    Settings
+    /** Everything is set up. Show the main tabs (Settings/Recordings). */
+    MainTabs
+}
+
+/** Tab destinations within the main screen. */
+private enum class MainTab {
+    Settings,
+    Recordings
 }
 
 /**
  * Maps an [OnboardingStatus.Status] snapshot to the [AppScreen] that should be visible.
  *
  * The logic is intentionally linear:
- *  1. Disclaimer first — the user must accept before anything else is shown.
- *  2. Permissions next — every required permission must be granted.
- *  3. Settings last — shown only when the setup is fully complete.
+ *  1. Disclaimer first - the user must accept before anything else is shown.
+ *  2. Permissions next - every required permission must be granted.
+ *  3. MainTabs last - shown only when the setup is fully complete.
  *
  * Relying on [OnboardingStatus.Status] (part of the `StateFlow`) instead of reading preferences
  * directly ensures that each acceptance/grant emits a new value through the flow, which
@@ -202,6 +279,6 @@ private fun resolveScreen(status: OnboardingStatus.Status): AppScreen {
     return when {
         !status.disclaimerAccepted -> AppScreen.Disclaimer
         !status.isComplete()       -> AppScreen.Permissions
-        else                       -> AppScreen.Settings
+        else                       -> AppScreen.MainTabs
     }
 }

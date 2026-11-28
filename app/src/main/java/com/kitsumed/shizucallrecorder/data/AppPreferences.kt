@@ -53,6 +53,7 @@ class AppPreferences(context: Context) {
 
         // --- Cleanup ---
         const val AUTO_DELETE_AFTER_DAYS = 0
+        const val RECORDINGS_DEFAULT_FILTER = "in"
 
         
         // --- Filters & Contacts ---
@@ -124,6 +125,7 @@ class AppPreferences(context: Context) {
         AUDIO_CODEC("audio_codec"),
         AUDIO_BITRATE("audio_bitrate"),
         FILE_NAME_TEMPLATE("file_name_template"),
+        IMPORTANT_RECORDINGS("important_recordings"),
         THEME_MODE("theme_mode"),
         DYNAMIC_COLOR("dynamic_color"),
         SHOW_TOASTS("show_toasts"),
@@ -135,7 +137,8 @@ class AppPreferences(context: Context) {
         SHIZUKU_AUTH_KEY("shizuku_auth_key"),
         CALL_DETECTION_MODE("call_detection_mode"),
         RECORD_THIRD_PARTY_CALLS("record_third_party_calls"),
-        AUTO_DELETE_AFTER_DAYS("auto_delete_after_days");
+        AUTO_DELETE_AFTER_DAYS("auto_delete_after_days"),
+        RECORDINGS_DEFAULT_FILTER("recordings_default_filter");
     }
 
     // -------- Nested enums
@@ -305,6 +308,12 @@ class AppPreferences(context: Context) {
      */
     fun setAutoDeleteAfterDays(days: Int) = setInt(Key.AUTO_DELETE_AFTER_DAYS, days)
 
+    /** Default direction tab shown when the recordings screen opens: "all", "in", or "out". */
+    fun getRecordingsDefaultFilter() = getString(Key.RECORDINGS_DEFAULT_FILTER, DefaultsValue.RECORDINGS_DEFAULT_FILTER)
+        ?: DefaultsValue.RECORDINGS_DEFAULT_FILTER
+
+    fun setRecordingsDefaultFilter(key: String) = setString(Key.RECORDINGS_DEFAULT_FILTER, key)
+
     // -------- Automation --------
 
     /** Checks if auto-recording for incoming calls is enabled. */
@@ -430,6 +439,11 @@ class AppPreferences(context: Context) {
 
     /** Sets the user configured file name template. */
     fun setFileNameTemplate(template: String) = setString(Key.FILE_NAME_TEMPLATE, template)
+
+    /** File names marked as important; auto-delete always skips these. */
+    fun getImportantRecordings(): Set<String> = getStringSet(Key.IMPORTANT_RECORDINGS)
+
+    fun setImportantRecordings(names: Set<String>) = setStringSet(Key.IMPORTANT_RECORDINGS, names)
 
     // -------- UI & Appearance --------
 

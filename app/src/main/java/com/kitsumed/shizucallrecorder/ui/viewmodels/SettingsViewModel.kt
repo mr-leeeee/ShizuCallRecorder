@@ -82,6 +82,7 @@ interface SettingsActions {
     fun setPlaybackCaptureAllowed(enabled: Boolean)
     fun setAudioChannelSplitEnabled(enabled: Boolean)
     fun setAutoDeleteAfterDays(days: Int)
+    fun setRecordingsDefaultFilter(key: String)
 }
 
 /**
@@ -494,6 +495,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
      */
     override fun setAutoDeleteAfterDays(days: Int) {
         preferences.setAutoDeleteAfterDays(days)
+        refresh()
+    }
+
+    override fun setRecordingsDefaultFilter(key: String) {
+        preferences.setRecordingsDefaultFilter(key)
         refresh()
     }
 }

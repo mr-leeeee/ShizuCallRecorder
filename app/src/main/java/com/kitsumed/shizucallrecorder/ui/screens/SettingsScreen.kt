@@ -62,6 +62,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kitsumed.shizucallrecorder.R
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.services.callDetection.CallDetectionMode
+import com.kitsumed.shizucallrecorder.services.recording.RecordingCleanupManager
 import com.kitsumed.shizucallrecorder.system.PersistentFolderPickerContract
 import com.kitsumed.shizucallrecorder.system.openGithubReportIssue
 import com.kitsumed.shizucallrecorder.system.openGithubWiki
@@ -565,6 +566,8 @@ private fun RecordingSection(
     val ignoredContactsIncomingCount = remember(updateTrigger) { preferences.getIgnoredContactsIncoming().size }
     val ignoredContactsOutgoingCount = remember(updateTrigger) { preferences.getIgnoredContactsOutgoing().size }
     val autoDeleteDays = remember(updateTrigger) { preferences.getAutoDeleteAfterDays() }
+    val autoDeletePreviewCount = remember(updateTrigger) { RecordingCleanupManager.countOldRecordings(context, autoDeleteDays) }
+    val recordingsDefaultFilter = remember(updateTrigger) { preferences.getRecordingsDefaultFilter() }
 
     var showFileNameFormatDialog by remember { mutableStateOf(false) }
 
@@ -783,6 +786,27 @@ private fun RecordingSection(
             selected = autoDeleteOptions.find { it.key == autoDeleteDays.toString() } ?: autoDeleteOptions.first(),
             options = autoDeleteOptions,
             onOptionSelected = { selectedItem -> actions.setAutoDeleteAfterDays(selectedItem.key.toInt()) },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+        )
+        if (autoDeleteDays > 0) {
+            Text(
+                text = stringResource(R.string.settings_auto_delete_preview, autoDeletePreviewCount),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+            )
+        }
+
+        val defaultFilterOptions = listOf(
+            OptionItem("all", stringResource(R.string.filter_all)),
+            OptionItem("in", stringResource(R.string.general_incoming)),
+            OptionItem("out", stringResource(R.string.general_outgoing))
+        )
+        M3DropdownField(
+            label = stringResource(R.string.settings_recordings_default_filter),
+            selected = defaultFilterOptions.find { it.key == recordingsDefaultFilter } ?: defaultFilterOptions.first(),
+            options = defaultFilterOptions,
+            onOptionSelected = { selectedItem -> actions.setRecordingsDefaultFilter(selectedItem.key) },
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
         )
     }
@@ -1306,6 +1330,7 @@ private fun SettingsScreenPreview() {
             override fun setPlaybackCaptureAllowed(enabled: Boolean) {}
             override fun setAudioChannelSplitEnabled(enabled: Boolean) {}
             override fun setAutoDeleteAfterDays(days: Int) {}
+            override fun setRecordingsDefaultFilter(key: String) {}
         }
 
         // File name template selection dialog

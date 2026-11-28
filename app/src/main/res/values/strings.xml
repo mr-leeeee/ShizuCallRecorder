@@ -215,6 +215,8 @@
     <string name="settings_auto_delete_off_description">Recordings are kept indefinitely.</string>
     <string name="settings_auto_delete_days">%1$d days</string>
     <string name="settings_auto_delete_days_description">Delete recordings older than %1$d days when a call ends.</string>
+    <string name="settings_auto_delete_preview">%1$d recording(s) would be deleted now</string>
+    <string name="settings_recordings_default_filter">Default recordings filter</string>
 
     <!-- Settings Screen: Visual Section -->
     <string name="settings_language">Language</string>
@@ -341,4 +343,30 @@
     <string name="recording_shizuku_not_started">Shizuku-Server process is stopped. Please start Shizuku and ensure it is always able to run when the app wants to record audio.</string>
     <string name="recording_shizuku_permission_denied">Please allow the application to use Shizuku. Permission was denied.</string>
     <string name="recording_shizuku_auth_key_missing">Shizuku Intents authentication key is missing. Please enter it in the app settings.</string>
+
+    <!-- Recordings List Screen -->
+    <string name="recordings_tab_title">Recordings</string>
+    <string name="settings_tab_title">Settings</string>
+    <string name="recordings_count">%1$d recordings</string>
+    <string name="no_recordings_found">No recordings found</string>
+    <string name="no_recordings_description">Recordings will appear here after you make or receive calls.</string>
+    <string name="recordings_load_error">Failed to load recordings</string>
+    <string name="recordings_folder_error">Recording folder not accessible</string>
+    <string name="refresh_recordings">Refresh</string>
+    <string name="retry">Retry</string>
+    <string name="share_recording">Share recording</string>
+    <string name="delete_recording">Delete Recording</string>
+    <string name="delete_recording_confirm">Are you sure you want to delete this recording?</string>
+    <string name="filter_search">Search</string>
+    <string name="filter_all">All</string>
+    <string name="filter_important">Important only</string>
+    <string name="mark_important">Keep this recording</string>
+    <string name="now_playing">Now playing</string>
+    <string name="playback_stop">Stop</string>
+    <string name="playback_pause">Pause</string>
+    <string name="playback_resume">Resume</string>
+    <string name="sort_newest">Newest first</string>
+    <string name="sort_oldest">Oldest first</string>
+    <string name="sort_name">Name</string>
+    <string name="cancel">Cancel</string>
 </resources>
