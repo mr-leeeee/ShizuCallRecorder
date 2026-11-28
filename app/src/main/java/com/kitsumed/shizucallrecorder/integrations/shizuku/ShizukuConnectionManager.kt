@@ -138,9 +138,10 @@ class ShizukuConnectionManager(
          * @return The package name of the Shizuku manager app, or null if it cannot be found (e.g. not installed).
          */
         fun getPackageName(context: Context): String? {
-            return runCatching {
-                context.packageManager.getPermissionInfo(ShizukuProvider.PERMISSION, 0)
-            }.getOrNull()?.packageName
+            return listOf("moe.shizuku.manager", "moe.shizuku.privileged.api")
+                .firstOrNull { packageName ->
+                    runCatching { context.packageManager.getPackageInfo(packageName, 0) }.isSuccess
+                }
         }
 
         /**

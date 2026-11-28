@@ -59,6 +59,33 @@ class PermissionsViewModel(application: Application) : AndroidViewModel(applicat
     /** Read-only StateFlow for observing error messages in the UI. To be hidden when null */
     val errorMessage = _errorMessage.asStateFlow()
 
+    /** True while we wait for the Shizuku server to come up after opening or starting it. */
+    private val _isWaitingForShizuku = MutableStateFlow(false)
+    val isWaitingForShizuku = _isWaitingForShizuku.asStateFlow()
+
+
+    /**
+     * Starts the Shizuku server (when auto-manage and an auth key are configured) or opens the
+     * Shizuku manager, then waits for the server binder before refreshing the onboarding state.
+     */
+    private fun startShizukuAndWait(onPermissionGranted: () -> Unit) {
+        if (_isWaitingForShizuku.value) return
+        val authKey = preferences.getShizukuAuthKey()
+        if (preferences.isShizukuAutoManageEnabled() && authKey.isNotBlank()) {
+            ShizukuConnectionManager.startServer(appContext, authKey)
+        } else {
+            appContext.openShizukuManager()
+        }
+        _isWaitingForShizuku.value = true
+        viewModelScope.launch {
+            val started = withContext(Dispatchers.IO) { ShizukuConnectionManager.waitForServer() }
+            _isWaitingForShizuku.value = false
+            if (!started) {
+                _errorMessage.value = appContext.getString(R.string.permission_shizuku_start_failed)
+            }
+            onPermissionGranted()
+        }
+    }
 
     /**
      * Works through each missing setup step in the correct order and invokes the matching
@@ -81,9 +108,26 @@ class PermissionsViewModel(application: Application) : AndroidViewModel(applicat
         launchFolderPicker: () -> Unit,
         onPermissionGranted: () -> Unit
     ) {
+        // Auto-manage treats Shizuku as "running" even while the server is down; bring it up before granting anything.
+        if (!ShizukuConnectionManager.isAvailable() &&
+            preferences.isShizukuAutoManageEnabled() &&
+            preferences.getShizukuAuthKey().isNotBlank() &&
+            ShizukuConnectionManager.getPackageName(appContext) != null
+        ) {
+            startShizukuAndWait(onPermissionGranted)
+            return
+        }
+
         // NOTE: Don't forget to return after each action, otherwise it will call dynamic permission requests prematurely and break the flow.
         when {
-            !status.shizukuRunning           -> {appContext.openShizukuManager(); return}
+            !status.shizukuRunning           -> {
+                if (ShizukuConnectionManager.getPackageName(appContext) == null) {
+                    appContext.openShizukuManager() // Not installed: opens the download page.
+                } else {
+                    startShizukuAndWait(onPermissionGranted)
+                }
+                return
+            }
             !status.shizukuPermissionGranted -> {ShizukuConnectionManager.requestPermission(); return}
             !status.notificationsGranted     -> {requestRuntimePermission(Manifest.permission.POST_NOTIFICATIONS); return}
             !status.contactsGranted          -> {requestRuntimePermission(Manifest.permission.READ_CONTACTS); return}

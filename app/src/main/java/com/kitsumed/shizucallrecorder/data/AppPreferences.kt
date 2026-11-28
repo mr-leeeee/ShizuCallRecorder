@@ -53,7 +53,7 @@ class AppPreferences(context: Context) {
 
         // --- Cleanup ---
         const val AUTO_DELETE_AFTER_DAYS = 0
-        const val RECORDINGS_DEFAULT_FILTER = "in"
+        const val RECORDINGS_DEFAULT_FILTER = "all"
 
         
         // --- Filters & Contacts ---

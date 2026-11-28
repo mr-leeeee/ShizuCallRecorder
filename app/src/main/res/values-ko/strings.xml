@@ -15,6 +15,7 @@
     <string name="general_continue">계속</string>
     <string name="general_ok">확인</string>
     <string name="general_cancel">취소</string>
+    <string name="general_install">설치</string>
     <string name="general_settings">설정</string>
     <string name="general_licenses">라이선스</string>
     <string name="general_record">녹음</string>
@@ -109,7 +110,13 @@
 
     <string name="permission_shizuku_description">scrcpy로 오디오 녹음(ShellService)을 시작하는 데 필요합니다.</string>
     <string name="permission_shizuku_not_running">실행 중 아님</string>
+    <string name="permission_shizuku_not_installed">설치 필요</string>
     <string name="permission_shizuku_open">Shizuku 열기</string>
+    <string name="permission_shizuku_install">Shizuku 설치</string>
+    <string name="permission_shizuku_install_title">Shizuku가 필요합니다</string>
+    <string name="permission_shizuku_install_message">이 앱은 권한 녹음 서비스를 시작하기 위해 Shizuku 앱이 필요합니다. 설치한 뒤 돌아와서 권한 부여를 눌러 주세요.</string>
+    <string name="permission_shizuku_waiting">Shizuku 시작 대기 중...</string>
+    <string name="permission_shizuku_start_failed">Shizuku를 시작할 수 없습니다. Shizuku 앱에서 직접 시작한 뒤 다시 시도하세요.</string>
 
     <!-- Settings Screen: Section Titles -->
     <string name="settings_section_about">정보</string>
@@ -262,6 +269,7 @@
     <string name="recording_notification_current_country_tip">🏠국내 통화</string>
     <string name="recording_notification_title">녹음 진행 중</string>
     <string name="recording_notification_press_to_start">눌러서 녹음 시작</string>
+    <string name="recording_notification_auto_waiting">다음 통화를 자동 녹음하도록 대기 중</string>
     <string name="recording_notification_waiting_shizuku">Shizuku 서버 시작 대기 중...</string>
     <string name="recording_notification_press_to_pause">눌러서 녹음 일시정지</string>
     <string name="recording_notification_press_to_resume">눌러서 녹음 재개</string>
@@ -301,7 +309,9 @@
     <string name="retry">다시 시도</string>
     <string name="share_recording">녹음 공유</string>
     <string name="delete_recording">녹음 삭제</string>
-    <string name="delete_recording_confirm">이 녹음을 삭제하시겠습니까?</string>
+    <string name="delete_recordings_confirm">선택한 %1$d개 녹음을 삭제하시겠습니까?</string>
+    <string name="select_recordings">선택</string>
+    <string name="selected_count">%1$d개 선택</string>
     <string name="filter_search">검색</string>
     <string name="filter_all">전체</string>
     <string name="filter_important">중요만</string>

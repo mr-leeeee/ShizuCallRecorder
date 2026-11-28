@@ -91,7 +91,9 @@ fun RecordingsListScreen() {
     val sort by viewModel.sort.collectAsStateWithLifecycle()
 
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    var itemToDelete by remember { mutableStateOf<RecordingItem?>(null) }
+    var pendingDelete by remember { mutableStateOf<List<RecordingItem>>(emptyList()) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     var playing by remember { mutableStateOf<RecordingItem?>(null) }
     var isPaused by remember { mutableStateOf(false) }
     var playPosition by remember { mutableStateOf(0) }
@@ -99,6 +101,9 @@ fun RecordingsListScreen() {
     var playbackSpeed by remember { mutableStateOf(1f) }
     val playbackSpeeds = listOf(1f, 1.25f, 1.5f, 2f)
     val player = remember { MediaPlayer() }
+
+    // Re-scan on every visit so recordings saved while the app was open appear immediately.
+    LaunchedEffect(Unit) { viewModel.scanRecordings() }
 
     DisposableEffect(Unit) {
         onDispose { player.release() }
@@ -119,6 +124,21 @@ fun RecordingsListScreen() {
             .onFailure { AppLogger.w("Playback speed change failed: ${it.message}") }
     }
 
+    fun enterSelection(item: RecordingItem? = null) {
+        stopPlayback()
+        selectionMode = true
+        selectedUris = if (item != null) setOf(item.uri) else emptySet()
+    }
+
+    fun exitSelection() {
+        selectionMode = false
+        selectedUris = emptySet()
+    }
+
+    fun toggleSelection(item: RecordingItem) {
+        selectedUris = if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri
+    }
+
     LaunchedEffect(playing?.uri, isPaused) {
         if (playing != null && !isPaused) {
             while (true) {
@@ -134,93 +154,127 @@ fun RecordingsListScreen() {
     val statsText = "${stringResource(R.string.recordings_count, totalCount)} · ${formatBytes(totalSize)}"
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Stats header
-        if (recordings.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = statsText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        // Filters: incoming is the default; newest recordings are always listed first.
-        val chipColors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = MaterialTheme.colorScheme.primary,
-            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            labelColor = MaterialTheme.colorScheme.onSurface
-        )
-        Row(
+        // Keep the header visible so the filter chips never shift under the status bar on an empty result.
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
-            FilterChip(
-                selected = filter.direction == null && !filter.importantOnly,
-                onClick = { viewModel.updateFilter(filter.copyWith(direction = null, importantOnly = false)) },
-                label = { Text(stringResource(R.string.filter_all)) },
-                colors = chipColors
-            )
-            FilterChip(
-                selected = filter.direction == CallDirection.INCOMING,
-                onClick = { viewModel.updateFilter(filter.copyWith(direction = CallDirection.INCOMING, importantOnly = false)) },
-                label = { Text(stringResource(R.string.general_incoming)) },
-                colors = chipColors
-            )
-            FilterChip(
-                selected = filter.direction == CallDirection.OUTGOING,
-                onClick = { viewModel.updateFilter(filter.copyWith(direction = CallDirection.OUTGOING, importantOnly = false)) },
-                label = { Text(stringResource(R.string.general_outgoing)) },
-                colors = chipColors
-            )
-            FilterChip(
-                selected = filter.importantOnly,
-                onClick = { viewModel.updateFilter(filter.copyWith(importantOnly = !filter.importantOnly, direction = null)) },
-                label = { Text(stringResource(R.string.filter_important)) },
-                colors = chipColors
-            )
-            FilterChip(
-                selected = false,
-                onClick = {
-                    viewModel.setSort(
-                        when (sort) {
-                            RecordingSort.NEWEST -> RecordingSort.OLDEST
-                            RecordingSort.OLDEST -> RecordingSort.NAME
-                            RecordingSort.NAME -> RecordingSort.NEWEST
-                        }
-                    )
-                },
-                label = {
-                    Text(
-                        stringResource(
-                            when (sort) {
-                                RecordingSort.NEWEST -> R.string.sort_newest
-                                RecordingSort.OLDEST -> R.string.sort_oldest
-                                RecordingSort.NAME -> R.string.sort_name
-                            }
-                        )
-                    )
-                },
-                colors = chipColors
+            Text(
+                text = statsText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        OutlinedTextField(
-            value = filter.query ?: "",
-            onValueChange = { viewModel.updateFilter(filter.copyWith(query = it)) },
-            label = { Text(stringResource(R.string.filter_search)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
-        )
+
+        if (selectionMode) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.selected_count, selectedUris.size),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = {
+                    selectedUris = if (selectedUris.size == recordings.size) emptySet() else recordings.map { it.uri }.toSet()
+                }) {
+                    Text(stringResource(if (selectedUris.size == recordings.size) R.string.contact_unselect_all else R.string.contact_select_all))
+                }
+                TextButton(
+                    onClick = {
+                        pendingDelete = recordings.filter { it.uri in selectedUris }
+                        showDeleteConfirm = true
+                    },
+                    enabled = selectedUris.isNotEmpty()
+                ) {
+                    Text(stringResource(R.string.general_delete))
+                }
+                TextButton(onClick = { exitSelection() }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        } else {
+            // Filters: all recordings are shown by default; newest first.
+            val chipColors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                labelColor = MaterialTheme.colorScheme.onSurface
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                FilterChip(
+                    selected = filter.direction == null && !filter.importantOnly,
+                    onClick = { viewModel.updateFilter(filter.copyWith(direction = null, importantOnly = false)) },
+                    label = { Text(stringResource(R.string.filter_all)) },
+                    colors = chipColors
+                )
+                FilterChip(
+                    selected = filter.direction == CallDirection.INCOMING,
+                    onClick = { viewModel.updateFilter(filter.copyWith(direction = CallDirection.INCOMING, importantOnly = false)) },
+                    label = { Text(stringResource(R.string.general_incoming)) },
+                    colors = chipColors
+                )
+                FilterChip(
+                    selected = filter.direction == CallDirection.OUTGOING,
+                    onClick = { viewModel.updateFilter(filter.copyWith(direction = CallDirection.OUTGOING, importantOnly = false)) },
+                    label = { Text(stringResource(R.string.general_outgoing)) },
+                    colors = chipColors
+                )
+                FilterChip(
+                    selected = filter.importantOnly,
+                    onClick = { viewModel.updateFilter(filter.copyWith(importantOnly = !filter.importantOnly, direction = null)) },
+                    label = { Text(stringResource(R.string.filter_important)) },
+                    colors = chipColors
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = { enterSelection() },
+                    label = { Text(stringResource(R.string.select_recordings)) },
+                    colors = chipColors
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        viewModel.setSort(
+                            when (sort) {
+                                RecordingSort.NEWEST -> RecordingSort.OLDEST
+                                RecordingSort.OLDEST -> RecordingSort.NAME
+                                RecordingSort.NAME -> RecordingSort.NEWEST
+                            }
+                        )
+                    },
+                    label = {
+                        Text(
+                            stringResource(
+                                when (sort) {
+                                    RecordingSort.NEWEST -> R.string.sort_newest
+                                    RecordingSort.OLDEST -> R.string.sort_oldest
+                                    RecordingSort.NAME -> R.string.sort_name
+                                }
+                            )
+                        )
+                    },
+                    colors = chipColors
+                )
+            }
+            OutlinedTextField(
+                value = filter.query ?: "",
+                onValueChange = { viewModel.updateFilter(filter.copyWith(query = it)) },
+                label = { Text(stringResource(R.string.filter_search)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+            )
+        }
 
         // Content
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
@@ -238,8 +292,12 @@ fun RecordingsListScreen() {
             } else {
                 RecordingsList(
                     recordings = recordings,
+                    selectionMode = selectionMode,
+                    selectedUris = selectedUris,
                     onItemClick = { item ->
-                        if (playing?.uri == item.uri) {
+                        if (selectionMode) {
+                            toggleSelection(item)
+                        } else if (playing?.uri == item.uri) {
                             stopPlayback()
                         } else {
                             try {
@@ -266,8 +324,7 @@ fun RecordingsListScreen() {
                         }
                     },
                     onItemLongClick = { item ->
-                        itemToDelete = item
-                        showDeleteConfirm = true
+                        if (selectionMode) toggleSelection(item) else enterSelection(item)
                     },
                     onShareClick = { item ->
                         shareRecording(context, item)
@@ -342,14 +399,15 @@ fun RecordingsListScreen() {
     // Delete confirmation dialog
     if (showDeleteConfirm) {
         DeleteConfirmationDialog(
-            itemName = itemToDelete?.displayName ?: "",
+            message = stringResource(R.string.delete_recordings_confirm, pendingDelete.size),
             onConfirm = {
                 stopPlayback() // release the file descriptor before deleting
-                itemToDelete?.let { viewModel.deleteRecording(it) }
+                viewModel.deleteRecordings(pendingDelete)
+                exitSelection()
             },
             onDismiss = {
                 showDeleteConfirm = false
-                itemToDelete = null
+                pendingDelete = emptyList()
             }
         )
     }
@@ -360,6 +418,8 @@ fun RecordingsListScreen() {
 @Composable
 fun RecordingsList(
     recordings: List<RecordingItem>,
+    selectionMode: Boolean,
+    selectedUris: Set<String>,
     onItemClick: (RecordingItem) -> Unit,
     onItemLongClick: (RecordingItem) -> Unit,
     onShareClick: (RecordingItem) -> Unit,
@@ -370,9 +430,11 @@ fun RecordingsList(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        items(recordings) { item ->
+        items(recordings, key = { it.uri }) { item ->
             RecordingCard(
                 item = item,
+                selected = item.uri in selectedUris,
+                selectionMode = selectionMode,
                 onClick = { onItemClick(item) },
                 onLongClick = { onItemLongClick(item) },
                 onShare = { onShareClick(item) },
@@ -385,6 +447,8 @@ fun RecordingsList(
 @Composable
 fun RecordingCard(
     item: RecordingItem,
+    selected: Boolean,
+    selectionMode: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onShare: () -> Unit,
@@ -404,7 +468,10 @@ fun RecordingCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(8.dp))
+            .background(
+                if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                RoundedCornerShape(8.dp)
+            )
             .pointerInput(Unit) {
                 detectTapGestures(onTap = { onClick() }, onLongPress = { onLongClick() })
             }
@@ -442,20 +509,22 @@ fun RecordingCard(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        IconButton(onClick = onToggleImportant, modifier = Modifier.size(36.dp)) {
-            Icon(
-                imageVector = if (item.isImportant) Icons.Filled.Star else Icons.Filled.StarBorder,
-                contentDescription = stringResource(R.string.mark_important),
-                tint = if (item.isImportant) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-        IconButton(onClick = onShare, modifier = Modifier.size(36.dp)) {
-            Icon(
-                imageVector = Icons.Filled.Share,
-                contentDescription = stringResource(R.string.general_share),
-                modifier = Modifier.size(18.dp)
-            )
+        if (!selectionMode) {
+            IconButton(onClick = onToggleImportant, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = if (item.isImportant) Icons.Filled.Star else Icons.Filled.StarBorder,
+                    contentDescription = stringResource(R.string.mark_important),
+                    tint = if (item.isImportant) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            IconButton(onClick = onShare, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.Share,
+                    contentDescription = stringResource(R.string.general_share),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }
@@ -540,14 +609,14 @@ fun ErrorState(message: String, onRetry: () -> Unit) {
 
 @Composable
 fun DeleteConfirmationDialog(
-    itemName: String,
+    message: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.delete_recording)) },
-        text = { Text("${stringResource(R.string.delete_recording_confirm)}: $itemName") },
+        text = { Text(message) },
         confirmButton = {
             Button(
                 onClick = { onConfirm(); onDismiss() },

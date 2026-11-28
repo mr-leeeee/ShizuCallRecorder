@@ -28,9 +28,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val TEMPLATE_TOKENS = Regex("\\{[^}]+\\}|[^_]+")
 
 /**
  * ViewModel for the recordings list screen.
@@ -81,7 +84,6 @@ class RecordingsViewModel(application: Application) : AndroidViewModel(applicati
                 else -> CallDirection.INCOMING
             }
         )
-        scanRecordings()
     }
 
     // ----- Public API -----
@@ -124,23 +126,28 @@ class RecordingsViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    /** Deletes a recording file from SAF storage and removes it from the list. */
-    fun deleteRecording(item: RecordingItem) {
+    /** Deletes the selected recordings from SAF storage and removes them from the list. */
+    fun deleteRecordings(items: List<RecordingItem>) {
+        if (items.isEmpty()) return
         viewModelScope.launch {
-            val success = withContext(Dispatchers.IO) {
-                try {
-                    DocumentsContract.deleteDocument(appContext.contentResolver, Uri.parse(item.uri))
-                } catch (e: Exception) {
-                    AppLogger.e("Failed to delete recording: ${item.uri}", e)
-                    false
+            val deleted = withContext(Dispatchers.IO) {
+                items.filter { item ->
+                    runCatching { DocumentsContract.deleteDocument(appContext.contentResolver, Uri.parse(item.uri)) }
+                        .getOrElse {
+                            AppLogger.e("Failed to delete recording: ${item.uri}", it)
+                            false
+                        }
                 }
             }
-            if (success) {
+            if (deleted.isNotEmpty()) {
                 val ids = preferences.getImportantRecordings().toMutableSet()
-                ids.remove(item.documentId)
-                ids.remove(item.fileName)
+                deleted.forEach {
+                    ids.remove(it.documentId)
+                    ids.remove(it.fileName)
+                }
                 preferences.setImportantRecordings(ids)
-                _recordings.value = _recordings.value.filter { it != item }
+                val deletedUris = deleted.map { it.uri }.toSet()
+                _recordings.value = _recordings.value.filterNot { it.uri in deletedUris }
             }
         }
     }
@@ -226,7 +233,7 @@ class RecordingsViewModel(application: Application) : AndroidViewModel(applicati
     private fun parseByTemplate(template: String, fileName: String): ParsedName {
         val parts = fileName.substringBeforeLast('.').split('_')
         // Split on "_" but keep "{caller_name}" and friends as single tokens.
-        val tokens = Regex("\\{[^}]+\\}|[^_]+").findAll(template).map { it.value }.toList()
+        val tokens = TEMPLATE_TOKENS.findAll(template).map { it.value }.toList()
         // The formatter collapses "__" when the contact name is unknown, so one slot disappears.
         val slots = tokens.sumOf { if (it == "{date}") 2 else 1 }
         val callerSlotMissing = template.contains("{caller_name}") && parts.size == slots - 1
@@ -262,9 +269,8 @@ class RecordingsViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun isRecordingFile(name: String): Boolean {
-        // Match files created by this app: contains _in_ or _out_ and audio extension
-        return (name.contains("_in_") || name.contains("_out_") || name.contains("_in.") || name.contains("_out.")) &&
-               (name.endsWith(".ogg") || name.endsWith(".m4a") || name.endsWith(".aac") || name.endsWith(".3gp"))
+        // The file-name template may omit {direction}, so any audio file in the chosen folder is a recording.
+        return name.endsWith(".ogg") || name.endsWith(".m4a") || name.endsWith(".aac") || name.endsWith(".3gp")
     }
 }
 
@@ -290,7 +296,12 @@ data class RecordingItem(
         get() = fileName.substringAfterLast('.').takeIf { it.isNotEmpty() } ?: ""
 
     val formattedDate: String
-        get() = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(dateMillis))
+        get() = Instant.ofEpochMilli(dateMillis).atZone(ZoneId.systemDefault()).format(DATE_FORMAT)
+
+    companion object {
+        // Shared because every row reads this on each recomposition; SimpleDateFormat is not thread-safe.
+        private val DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.getDefault())
+    }
 
     val formattedSize: String
         get() = formatBytes(sizeBytes)

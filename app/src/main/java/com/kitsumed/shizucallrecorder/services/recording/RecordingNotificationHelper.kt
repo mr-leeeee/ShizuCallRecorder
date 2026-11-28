@@ -110,6 +110,9 @@ class RecordingNotificationHelper(private val context: Context) {
         val actionIcon: Int?
         val actionText: String?
         val actionIntentAction: String?
+        val autoRecordEnabled = AppPreferences(context).let {
+            it.isAutoRecordIncomingEnabled() || it.isAutoRecordOutgoingEnabled()
+        }
         // We want to show the cross-country tip if we are unsure about the metadata, as it is better to be safe than sorry.
         val subRes: Int = if (state.metadata == null || state.metadata?.isCrossCountry == true) R.string.recording_notification_cross_country_tip else R.string.recording_notification_current_country_tip
 
@@ -138,7 +141,11 @@ class RecordingNotificationHelper(private val context: Context) {
             }
             is RecordingServiceState.Standby -> {
                 titleRes = R.string.recording_standby_notification_title
-                contentRes = R.string.recording_notification_press_to_start
+                contentRes = if (autoRecordEnabled) {
+                    R.string.recording_notification_auto_waiting
+                } else {
+                    R.string.recording_notification_press_to_start
+                }
                 actionIcon = R.drawable.ic_mic
                 actionText = context.getString(R.string.general_record)
                 actionIntentAction = RecordingForegroundService.ACTION_MANUAL_START

@@ -55,6 +55,7 @@ import com.kitsumed.shizucallrecorder.onboarding.OnboardingStatus
 import com.kitsumed.shizucallrecorder.services.callDetection.CallDetectionMode
 import com.kitsumed.shizucallrecorder.system.openAppSettings
 import com.kitsumed.shizucallrecorder.system.openGithubReportIssue
+import com.kitsumed.shizucallrecorder.system.openShizukuManager
 import com.kitsumed.shizucallrecorder.ui.common.M3DropdownField
 import com.kitsumed.shizucallrecorder.ui.common.OptionItem
 import com.kitsumed.shizucallrecorder.ui.common.ToggleListItem
@@ -90,9 +91,12 @@ fun PermissionsScreen(
 
     // Quick debug dialog for when issues arise on the permission setup.
     var showDebugDialog by remember() { mutableStateOf(false) }
+    var showShizukuInstallDialog by remember { mutableStateOf(true) }
+    val shizukuInstalled = ShizukuConnectionManager.getPackageName(activityContext) != null
     val activityScope = rememberCoroutineScope()
 
     val isProcessingGrantingRequest by viewModel.isProcessingGrantingRequest.collectAsStateWithLifecycle()
+    val isWaitingForShizuku by viewModel.isWaitingForShizuku.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
 
     // Permission launchers must live inside a composable - the system dialog can only be
@@ -173,6 +177,28 @@ fun PermissionsScreen(
                 }
             },
             icon = { Icon(Icons.Default.ErrorOutline, contentDescription = stringResource(R.string.general_system_limitation)) }
+        )
+    }
+
+    if (!shizukuInstalled && showShizukuInstallDialog) {
+        AlertDialog(
+            onDismissRequest = { showShizukuInstallDialog = false },
+            title = { Text(text = stringResource(R.string.permission_shizuku_install_title)) },
+            text = { Text(text = stringResource(R.string.permission_shizuku_install_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showShizukuInstallDialog = false
+                    activityContext.openShizukuManager()
+                }) {
+                    Text(text = stringResource(R.string.general_install))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showShizukuInstallDialog = false }) {
+                    Text(text = stringResource(R.string.general_cancel))
+                }
+            },
+            icon = { Icon(Icons.Default.Info, contentDescription = null) }
         )
     }
 
@@ -272,6 +298,7 @@ fun PermissionsScreen(
             onPermissionGranted() // Refresh the UI after changing the mode
         },
         isProcessingGrantingRequest = isProcessingGrantingRequest,
+        isWaitingForShizuku = isWaitingForShizuku,
         modifier = modifier.pointerInput(Unit) {
             detectTapGestures(
                 onLongPress = {
@@ -298,8 +325,10 @@ fun PermissionsContent(
     onGrantAccessButtonClick: () -> Unit,
     onCallDetectionModeChanged: (CallDetectionMode) -> Unit,
     isProcessingGrantingRequest: Boolean,
+    isWaitingForShizuku: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val shizukuInstalled = ShizukuConnectionManager.getPackageName(LocalContext.current) != null
     Surface(
         modifier = modifier
             .fillMaxSize(),
@@ -339,6 +368,7 @@ fun PermissionsContent(
                     description = stringResource(R.string.permission_shizuku_description),
                     granted = status.shizukuRunning && status.shizukuPermissionGranted,
                     statusOverride = when {
+                        !shizukuInstalled -> stringResource(R.string.permission_shizuku_not_installed)
                         !status.shizukuRunning -> stringResource(R.string.permission_shizuku_not_running)
                         !status.shizukuPermissionGranted -> stringResource(R.string.permissions_status_required)
                         else -> null
@@ -419,21 +449,25 @@ fun PermissionsContent(
             Button(
                 onClick = onGrantAccessButtonClick,
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !isProcessingGrantingRequest,
+                enabled = !isProcessingGrantingRequest && !isWaitingForShizuku,
                 shape = MaterialTheme.shapes.medium
             ) {
-                if (isProcessingGrantingRequest) {
+                if (isWaitingForShizuku || isProcessingGrantingRequest) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(22.dp),
                         color = MaterialTheme.colorScheme.onPrimary,
                         strokeWidth = 2.dp
                     )
+                    if (isWaitingForShizuku) {
+                        Text(stringResource(R.string.permission_shizuku_waiting))
+                    }
                 } else {
                     Text(
                         text = when {
-                            status.isComplete()       -> stringResource(R.string.general_continue)
-                            !status.shizukuRunning    -> stringResource(R.string.permission_shizuku_open)
-                            else                      -> stringResource(R.string.permissions_grant_access)
+                            status.isComplete()        -> stringResource(R.string.general_continue)
+                            !shizukuInstalled          -> stringResource(R.string.permission_shizuku_install)
+                            !status.shizukuRunning     -> stringResource(R.string.permission_shizuku_open)
+                            else                       -> stringResource(R.string.permissions_grant_access)
                         }
                     )
                 }
@@ -527,7 +561,8 @@ private fun PermissionsScreenPreview() {
             ),
             onGrantAccessButtonClick = {},
             onCallDetectionModeChanged = {},
-            isProcessingGrantingRequest = false
+            isProcessingGrantingRequest = false,
+            isWaitingForShizuku = false
         )
     }
 }
