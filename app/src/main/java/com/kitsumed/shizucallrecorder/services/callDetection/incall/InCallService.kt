@@ -173,7 +173,9 @@ class InCallService : InCallService() {
                 direction = direction,
                 osProvidedCallerName = osCallerName,
                 packageName = packageName,
-                isCallAudioVoIpBased = isVoip,
+                // A call can be routed outside MediaRecorder even when Telecom does not flag it as VoIP, e.g. Wi-Fi calling.
+                // Both cases must use the playback-based capture, otherwise the call audio is never captured.
+                isCallAudioVoIpBased = isVoip || isWifiCall,
             )
 
             serviceScope.launch {
