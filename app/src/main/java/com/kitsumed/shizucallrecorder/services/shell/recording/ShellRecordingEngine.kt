@@ -9,6 +9,7 @@
 package com.kitsumed.shizucallrecorder.services.shell.recording
 
 import android.media.AudioRecord
+import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import com.kitsumed.shizucallrecorder.IRecordingCallback
@@ -25,6 +26,7 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlin.math.abs
 /**
  * Owns the lifetime of one recording session, manage the recording state, and run the capture logic.
  *
@@ -74,6 +76,15 @@ class ShellRecordingEngine {
 
     private var recordingCallback: IRecordingCallback? = null
 
+    /**
+     * Receives the death notification of the application process that owns this session.
+     *
+     * Without it, an application crash, a force stop or a Shizuku restart would leave this shell process
+     * capturing audio forever. The capture stays open, so every later recording from a new application
+     * process reads digital silence (or nothing) until the shell process is killed.
+     */
+    private var ownerDeathRecipient: IBinder.DeathRecipient? = null
+
     // Make the pool size 2 second worth of audio frames (blocks). Calculation is in milliseconds.
     private val poolSize: Int = (2_000L / AudioConfig.BLOCK_DURATION_MS).toInt()
     private val emptyQueue = ArrayBlockingQueue<AudioFrame>(poolSize)
@@ -96,6 +107,16 @@ class ShellRecordingEngine {
 
     fun start(outputFile: ParcelFileDescriptor, plan: RecordingPlan, callback: IRecordingCallback) {
         synchronized(this) {
+            /*
+             * Safety net: if a previous session is still active while its owner (the application process) is gone,
+             * stop it before starting a new one. The death recipient below normally handles this, but a new
+             * application process may connect before the notification has been delivered.
+             */
+            if (recordingActive.get() && recordingCallback?.asBinder()?.isBinderAlive != true) {
+                AppLogger.w("A previous recording session is still active but its owner process is dead. Stopping the orphaned session before starting a new one.")
+                stop()
+            }
+
             if (!recordingActive.compareAndSet(false, true)) {
                 throw IllegalStateException("A recording session is already active.")
             }
@@ -105,6 +126,9 @@ class ShellRecordingEngine {
                 this.outputFile = outputFile
                 this.currentPlan = plan
                 this.recordingPaused.set(false)
+
+                // Watch the owner process for the whole session lifetime. See [ownerDeathRecipient].
+                linkOwnerDeath()
 
                 AppLogger.i(
                     "Recording session accepted. " +
@@ -175,12 +199,30 @@ class ShellRecordingEngine {
         val trashPrimaryBuffer = ByteBuffer.allocateDirect(AudioConfig.BLOCK_SIZE_BYTES).order(ByteOrder.nativeOrder())
         val trashSecondaryBuffer = secondary?.let { ByteBuffer.allocateDirect(AudioConfig.BLOCK_SIZE_BYTES).order(ByteOrder.nativeOrder()) }
 
-        var consecutivePrimaryZeroReads = 0L
-        var consecutiveSecondaryZeroReads = 0L
+        var consecutivePrimarySilentBlocks = 0L
+        var consecutiveSecondarySilentBlocks = 0L
+        var primarySilenceWarned = false
+        var secondarySilenceWarned = false
+        var hasCapturedNonSilentAudio = false
+        var loopIterations = 0L
         var droppedFrames = 0L
 
         try {
             while (recordingActive.get()) {
+                /*
+                 * Belt and suspenders: the death recipient should stop us as soon as the application dies, but a
+                 * periodic liveness check (once per second) makes sure a missed notification can never leave the
+                 * audio capture open, which would silence every later recording.
+                 */
+                if (++loopIterations % 50L == 0L) {
+                    val ownerBinder = recordingCallback?.asBinder()
+                    if (ownerBinder != null && !ownerBinder.isBinderAlive) {
+                        AppLogger.w("The owner process is no longer alive. Stopping the orphaned recording session and releasing the audio capture.")
+                        stop()
+                        return
+                    }
+                }
+
                 // Try to get a clean buffer. If null, the encoder is lagging.
                 val frame = emptyQueue.poll(5, TimeUnit.MILLISECONDS)
 
@@ -193,17 +235,33 @@ class ShellRecordingEngine {
                 val primaryRead = primary.read(pBuffer, AudioConfig.BLOCK_SIZE_BYTES)
                 if (primaryRead < 0) throw IllegalStateException("Primary audio capture failed: ${parseAudioRecordError(primaryRead)}")
 
-                if (primaryRead == 0) {
-                    consecutivePrimaryZeroReads++
-                    if (consecutivePrimaryZeroReads % AudioConfig.ZERO_READ_WARNING_INTERVAL == 0L) {
-                        AppLogger.w("Primary audio capture is returning 0 bytes ($consecutivePrimaryZeroReads consecutive zero-byte reads). Was reported as silenced by Android? --> ${primaryCapture!!.isCaptureSilenced()}")
-                    }
-                } else consecutivePrimaryZeroReads = 0
-
                 // We set the limit of the buffer to the number of bytes read, and reset the position to 0 so that the processor can read from the start of the buffer.
                 if (primaryRead > 0) {
                     pBuffer.limit(primaryRead)
                     pBuffer.position(0)
+
+                    if (isBufferSilent(pBuffer, primaryRead)) {
+                        consecutivePrimarySilentBlocks++
+                        if (consecutivePrimarySilentBlocks % AudioConfig.SILENCE_WARNING_INTERVAL_BLOCKS == 0L && !primarySilenceWarned) {
+                            primarySilenceWarned = true
+                            AppLogger.w("Primary capture (${primary.plan}) has been silent for the last $consecutivePrimarySilentBlocks blocks. Was Silenced By Android? --> ${primary.isCaptureSilenced()}")
+                        }
+                    } else {
+                        hasCapturedNonSilentAudio = true
+                        if (primarySilenceWarned) {
+                            AppLogger.i("Primary capture (${primary.plan}) resumed audio after $consecutivePrimarySilentBlocks silent blocks.")
+                            primarySilenceWarned = false
+                        }
+                        consecutivePrimarySilentBlocks = 0L
+                    }
+                } else {
+                    // A zero-byte read means no audio at all: count it as silence too, otherwise a capture that never
+                    // returns data would never be detected.
+                    consecutivePrimarySilentBlocks++
+                    if (consecutivePrimarySilentBlocks % AudioConfig.SILENCE_WARNING_INTERVAL_BLOCKS == 0L && !primarySilenceWarned) {
+                        primarySilenceWarned = true
+                        AppLogger.w("Primary capture (${primary.plan}) has returned 0 bytes for the last $consecutivePrimarySilentBlocks blocks. Was Silenced By Android? --> ${primary.isCaptureSilenced()}")
+                    }
                 }
 
                 // [Secondary capture]
@@ -214,16 +272,42 @@ class ShellRecordingEngine {
 
                     if (secondaryRead < 0) throw IllegalStateException("Secondary audio capture failed: ${parseAudioRecordError(secondaryRead)}")
 
-                    if (secondaryRead == 0) {
-                        consecutiveSecondaryZeroReads++
-                        if (consecutiveSecondaryZeroReads % AudioConfig.ZERO_READ_WARNING_INTERVAL == 0L) {
-                            AppLogger.w("Secondary audio capture is returning 0 bytes ($consecutiveSecondaryZeroReads consecutive zero-byte reads). Was reported as silenced by Android? --> ${secondaryCapture?.isCaptureSilenced()}")
-                        }
-                    } else consecutiveSecondaryZeroReads = 0
-
                     if (secondaryRead > 0) {
                         sBuffer.limit(secondaryRead)
                         sBuffer.position(0)
+
+                        if (isBufferSilent(sBuffer, secondaryRead)) {
+                            consecutiveSecondarySilentBlocks++
+                            if (consecutiveSecondarySilentBlocks % AudioConfig.SILENCE_WARNING_INTERVAL_BLOCKS == 0L && !secondarySilenceWarned) {
+                                secondarySilenceWarned = true
+                                AppLogger.w("Secondary capture (${secondary.plan}) has been silent for the last $consecutiveSecondarySilentBlocks blocks. Was Silenced By Android? --> ${secondary.isCaptureSilenced()}")
+                            }
+                        } else {
+                            hasCapturedNonSilentAudio = true
+                            if (secondarySilenceWarned) {
+                                AppLogger.i("Secondary capture (${secondary.plan}) resumed audio after $consecutiveSecondarySilentBlocks silent blocks.")
+                                secondarySilenceWarned = false
+                            }
+                            consecutiveSecondarySilentBlocks = 0L
+                        }
+                    } else {
+                        consecutiveSecondarySilentBlocks++
+                        if (consecutiveSecondarySilentBlocks % AudioConfig.SILENCE_WARNING_INTERVAL_BLOCKS == 0L && !secondarySilenceWarned) {
+                            secondarySilenceWarned = true
+                            AppLogger.w("Secondary capture (${secondary.plan}) has returned 0 bytes for the last $consecutiveSecondarySilentBlocks blocks. Was Silenced By Android? --> ${secondary.isCaptureSilenced()}")
+                        }
+                    }
+                }
+
+                // If both capture have been silent for X amount of time, and we never captured any audio before they became silent, consider the session as failed.
+                if (!hasCapturedNonSilentAudio) {
+                    val primaryFailed = consecutivePrimarySilentBlocks >= AudioConfig.SILENCE_FAILURE_INTERVAL_BLOCKS
+                    val secondaryFailed = secondary == null || consecutiveSecondarySilentBlocks >= AudioConfig.SILENCE_FAILURE_INTERVAL_BLOCKS
+                    if (primaryFailed && secondaryFailed) {
+                        AppLogger.e("Both primary (${primary.plan}) and secondary (${secondary?.plan}) audio captures have been silent for over ${AudioConfig.SILENCE_FAILURE_INTERVAL_BLOCKS} blocks without ever capturing any audio. Stopping recording.")
+                        reportFailure(RecordingFailure.CAPTURE_IS_SILENT)
+                        stop()
+                        return
                     }
                 }
 
@@ -314,6 +398,24 @@ class ShellRecordingEngine {
             reportFailure(RecordingFailure.CAPTURE_READ_FAILED)
             stop()
         }
+    }
+
+    private fun isBufferSilent(buffer: ByteBuffer, byteCount: Int): Boolean {
+        val sampleCount = byteCount / AudioConfig.PCM_BYTES_PER_SAMPLE
+        if (sampleCount <= 0) return true
+
+        // Process each sample in the buffer / block.
+        val baseOffset = buffer.position()
+        for (i in 0 until sampleCount) {
+            // We read the sample as a short (16-bit PCM) and convert it to an int for comparison.
+            val sample = buffer.getShort(baseOffset + i * AudioConfig.PCM_BYTES_PER_SAMPLE).toInt()
+            val absSample = if (sample == Int.MIN_VALUE) Int.MAX_VALUE else abs(sample)
+            // As soon as we find audio in any sample, stop checking the block and return.
+            if (absSample > AudioConfig.SILENCE_FAILURE_AMPLITUDE) {
+                return false
+            }
+        }
+        return true
     }
 
     fun pause() {
@@ -428,11 +530,46 @@ class ShellRecordingEngine {
             }
 
             outputFile = null
+            unlinkOwnerDeath()
             recordingCallback = null
             recordingPaused.set(false)
             detachShutdownHook()
 
             AppLogger.i("Native recording session stopped.")
+        }
+    }
+
+    /**
+     * Links [ownerDeathRecipient] to the binder of the application-side callback of this session.
+     */
+    private fun linkOwnerDeath() {
+        val binder = recordingCallback?.asBinder() ?: return
+        val recipient = object : IBinder.DeathRecipient {
+            override fun binderDied() {
+                AppLogger.w("The application process died while a recording was active. Stopping the orphaned recording session and releasing the audio capture.")
+                stop()
+            }
+        }
+        runCatching {
+            binder.linkToDeath(recipient, 0)
+        }.onSuccess {
+            ownerDeathRecipient = recipient
+            AppLogger.d("Linked the owner death recipient. The session will stop if the application process dies.")
+        }.onFailure {
+            AppLogger.w("Failed to link the owner death recipient. An unexpected application death may leave the audio capture active.", it)
+        }
+    }
+
+    /**
+     * Unlinks [ownerDeathRecipient] from the callback binder, if it was linked.
+     */
+    private fun unlinkOwnerDeath() {
+        val recipient = ownerDeathRecipient ?: return
+        ownerDeathRecipient = null
+        runCatching {
+            recordingCallback?.asBinder()?.unlinkToDeath(recipient, 0)
+        }.onFailure {
+            AppLogger.w("Failed to unlink the owner death recipient.", it)
         }
     }
 

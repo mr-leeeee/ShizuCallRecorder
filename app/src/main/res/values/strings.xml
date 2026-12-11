@@ -379,4 +379,7 @@
     <string name="sort_oldest">Oldest first</string>
     <string name="sort_name">Name</string>
     <string name="cancel">Cancel</string>
+    <string name="recording_error_shell_service_dead">Failed to start the recording. The ShellService process was dead when called or suffered a hard failure during the initial execution.</string>
+    <string name="recording_error_binder_call_failed">Failed to start the recording. An error occurred when calling the ShellService binder method.</string>
+    <string name="recording_failure_capture_is_silent">The recording engine aborted recording as it detected silence from all audio sources. Try a different audio source or different capture settings. If the issue persists, check the troubleshooting docs.</string>
 </resources>
